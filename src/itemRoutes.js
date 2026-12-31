@@ -1,5 +1,6 @@
 import { createAuditLog } from './entries.js';
 import { itemLabel } from './label.js';
+import { isArchiveRecord } from './archive.js';
 
 const isArchive = vendor => Boolean(vendor.isArchive) || vendor.name.trim().toLowerCase() === 'archived items';
 const findVendor = (store, id) => (store.vendors || []).find(v => v.id === id);
@@ -32,12 +33,23 @@ export function addItem(store, vendorId, body, user) {
 export function changeItem(store, vendorId, itemId, body, user) {
     const vendor = findVendor(store, vendorId);
     if (!vendor) return { status: 404, body: { error: 'Vendor not found' } };
+    if (isArchiveRecord(vendor)) return { status: 400, body: { error: 'Cannot change items in the archive' } };
 
     vendor.items = vendor.items || [];
     const at = vendor.items.findIndex(i => i.id === itemId);
     if (at === -1) return { status: 404, body: { error: 'Item not found in the list' } };
 
-    vendor.items[at] = { ...vendor.items[at], ...body };
+    const current = vendor.items[at];
+    if (body && body.code !== undefined) {
+        const newCode = String(body.code || '').trim().toLowerCase();
+        const oldCode = String(current.code || '').trim().toLowerCase();
+        if (newCode && newCode !== oldCode &&
+            vendor.items.some((i, index) => index !== at && String(i.code || '').trim().toLowerCase() === newCode)) {
+            return { status: 400, body: { error: `Item ${body.code} already exists for this vendor` } };
+        }
+    }
+
+    vendor.items[at] = { ...current, ...body, id: current.id };
     vendor.logs = vendor.logs || [];
     vendor.logs.push(createAuditLog(`Item updated in list: ${itemLabel(vendor.items[at])}`, undefined, user));
     return { status: 200, body: vendor };
